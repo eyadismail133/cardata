@@ -11,7 +11,7 @@ import { jdmList, jdmModelUrl, type TreeNode } from '../lib/wiring';
 
 /** Native browser for JDM FSM folders; manuals open inside the app. */
 export default function JdmScreen() {
-  const p = useLocalSearchParams<{ url?: string; title?: string; make?: string; model?: string; year?: string; vehicleId?: string }>();
+  const p = useLocalSearchParams<{ url?: string; title?: string; make?: string; model?: string; year?: string; vehicleId?: string; engine?: string }>();
   const router = useRouter();
   const db = useSQLiteContext();
   const year = p.year ? Number(p.year) : undefined;
@@ -38,7 +38,7 @@ export default function JdmScreen() {
   }, [p.url, p.make, p.model, year]);
 
   const open = async (n: TreeNode) => {
-    const common = { year: p.year ?? '', vehicleId: p.vehicleId ?? '' };
+    const common = { year: p.year ?? '', vehicleId: p.vehicleId ?? '', engine: p.engine ?? '' };
     if (n.kind === 'folder') router.push({ pathname: '/jdm', params: { url: n.url!, title: n.title, ...common } });
     else if (n.kind === 'pdf') {
       if (!p.vehicleId) return;
@@ -51,8 +51,13 @@ export default function JdmScreen() {
       } finally {
         setBusy(false);
       }
+    } else if (n.kind === 'web' && /site\/index\.html$/.test(n.url ?? '')) {
+      // wiring manual published as a small site: read it natively
+      router.push({ pathname: '/ewd', params: { url: n.url!, title: p.title ?? n.title, vehicleId: p.vehicleId ?? '', engine: p.engine ?? '' } });
+    } else if (n.kind === 'web') {
+      router.push({ pathname: '/web', params: { url: n.url!, vehicleId: p.vehicleId ?? '' } });
     } else {
-      // ZIP / HTML / image manuals: keep them on the phone and open them from the car's library (no website)
+      // ZIP / image manuals: keep them on the phone and open them from the car's library
       if (!p.vehicleId) return;
       setBusy(true);
       try {

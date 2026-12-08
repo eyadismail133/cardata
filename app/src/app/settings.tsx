@@ -7,6 +7,7 @@ import { DEFAULT_BASES, getBases, setBases, type SourceKey } from '../lib/source
 const LABELS: Record<SourceKey, string> = {
   lemon: 'LEMON Manuals address',
   jdmfsm: 'JDM FSM address',
+  kolhosniki: 'Kolhosniki address',
 };
 
 export default function Settings() {

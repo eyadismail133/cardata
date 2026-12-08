@@ -196,3 +196,20 @@ export function formatSize(bytes: number | null) {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+/** Save the HTML snapshot of the page the user is viewing (images inlined). */
+export async function savePageSnapshot(
+  db: SQLiteDatabase,
+  vehicleId: number,
+  html: string,
+  title: string,
+  category: DocCategory,
+  sourceUrl: string,
+) {
+  const dest = new File(vehicleDir(vehicleId), safeName(`${title}.html`));
+  dest.create();
+  dest.write(html);
+  await insertDoc(db, {
+    vehicle_id: vehicleId, title, category, kind: 'html',
+    path: dest.uri, size: dest.size ?? null, source_url: sourceUrl,
+  });
+}

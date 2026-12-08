@@ -1,12 +1,14 @@
 import Storage from 'expo-sqlite/kv-store';
 
 /**
- * Manual sites the app reads its data from (shown natively, never as web pages).
+ * Manual sites the app reads its data from. Most data is shown natively; every site can
+ * also be opened as a website inside the app when something isn't covered natively.
  * Their domains change often, so base URLs are editable in Settings.
  */
 export const DEFAULT_BASES = {
   lemon: 'https://lemon-manuals.la',
   jdmfsm: 'https://jdmfsm.info',
+  kolhosniki: 'https://www.kolhosniki.ru',
 };
 export type SourceKey = keyof typeof DEFAULT_BASES;
 
@@ -20,4 +22,25 @@ export async function setBases(b: Record<SourceKey, string>) {
     Object.entries(b).map(([k, v]) => [k, v.trim().replace(/\/+$/, '')]),
   );
   await Storage.setItem('sources:bases', JSON.stringify(clean));
+}
+
+/** Kolhosniki's dealer wiring viewers (need a free account on the site). */
+const KOLHOSNIKI: Record<string, string> = {
+  TOYOTA: '/toyota', LEXUS: '/toyota', SCION: '/toyota',
+  NISSAN: '/nissan', INFINITI: '/nissan',
+  MITSUBISHI: '/mmcTis',
+  FORD: '/fordtis',
+  OPEL: '/tis2000', VAUXHALL: '/tis2000',
+  PEUGEOT: '/servicebox', CITROEN: '/servicebox',
+  PORSCHE: '/poses',
+  JEEP: '/jeep', CHRYSLER: '/jeep', DODGE: '/jeep', RAM: '/jeep', FIAT: '/jeep',
+  KIA: 'https://superetka.com/gds', HYUNDAI: 'https://superetka.com/gds',
+  VOLKSWAGEN: 'https://superetka.com/elsa', AUDI: 'https://superetka.com/elsa', SKODA: 'https://superetka.com/elsa', SEAT: 'https://superetka.com/elsa',
+  'MERCEDES-BENZ': 'https://superetka.com/wisnet',
+};
+
+export async function kolhosnikiUrl(make: string): Promise<string | null> {
+  const path = KOLHOSNIKI[make.toUpperCase()];
+  if (!path) return null;
+  return path.startsWith('http') ? path : `${(await getBases()).kolhosniki}${path}`;
 }

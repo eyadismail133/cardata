@@ -30,7 +30,7 @@ export type DiagramPage = { url: string; title: string; blocks: Block[]; tree: T
 
 export type Variant = { name: string; url: string; db: string; match: boolean };
 
-const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+export const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /** Export-market model name → US-market name used by LEMON (same platform & wiring family). */
 const MODEL_ALIASES: Record<string, string> = {
@@ -41,7 +41,17 @@ const MODEL_ALIASES: Record<string, string> = {
 
 // ---------- network + cache ----------
 
-async function fetchText(url: string, timeoutMs = 45000): Promise<string> {
+/** GET a page; a timeout or network error is retried once (manual servers are often slow). */
+export async function fetchText(url: string, timeoutMs = 45000): Promise<string> {
+  try {
+    return await fetchOnce(url, timeoutMs);
+  } catch (e) {
+    if (e instanceof Error && /Not found|HTTP 4/.test(e.message)) throw e;
+    return fetchOnce(url, timeoutMs * 1.5);
+  }
+}
+
+async function fetchOnce(url: string, timeoutMs: number): Promise<string> {
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -54,7 +64,7 @@ async function fetchText(url: string, timeoutMs = 45000): Promise<string> {
 }
 
 /** Cache-first: manuals don't change, and this makes visited pages work offline. */
-async function cachedJson<T>(key: string, load: () => Promise<T>, refresh = false): Promise<T> {
+export async function cachedJson<T>(key: string, load: () => Promise<T>, refresh = false): Promise<T> {
   if (!refresh) {
     const hit = await Storage.getItem(key);
     if (hit) return JSON.parse(hit) as T;
@@ -149,7 +159,33 @@ export async function lemonVariants(make: string, year: number, model: string, e
   const series = new Set(
     forModel.map((v) => (modelRest(v.name, wanted, prefixes) ?? '').match(/^(\d{3,4})\b/)?.[1]).filter(Boolean),
   );
-  return { variants: list, modelFound: forModel.length > 0, alias, ambiguous: series.size > 1 };
+  // The car's engine is known but no manual name confirms it (e.g. a 1VD-FTV diesel Land Cruiser:
+  // LEMON only has the US 5.7L petrol). Don't pretend: let the user choose, and offer factory EWD.
+  const { disp, code } = engineFacts(engine);
+  const namesShowEngine = forModel.some((v) => /\d\.\dL?\b/i.test(v.name));
+  const isDiesel = /DIESEL|D-4D|CRDI|TDI|DCI|FTV|FHV|FTE/i.test(engine ?? '') || /^\d[A-Z]D/.test(code ?? '');
+  const engineUnconfirmed =
+    !!(disp || code) &&
+    forModel.length > 0 &&
+    (namesShowEngine ? !forModel.some((v) => engineMatches(v.name, engine)) : isDiesel);
+  return { variants: list, modelFound: forModel.length > 0, alias, ambiguous: series.size > 1, engineUnconfirmed };
+}
+
+/** Displacement of common engine codes, so "1VD-FTV" can be checked against "4.5L" manual names. */
+const ENGINE_DISP: Record<string, string> = {
+  '1VD': '4.5', '1HZ': '4.2', '1HD': '4.2', '1FZ': '4.5', '1KD': '3.0', '2KD': '2.5', '1GD': '2.8', '2GD': '2.4',
+  '1KZ': '3.0', '1TR': '2.0', '2TR': '2.7', '1GR': '4.0', '2GR': '3.5', '1UR': '4.6', '3UR': '5.7', '1UZ': '4.0',
+  '2UZ': '4.7', '1AR': '2.7', '2AR': '2.5', '8AR': '2.0', '1AZ': '2.0', '2AZ': '2.4', '1ZZ': '1.8', '1ZR': '1.6',
+  '2ZR': '1.8', '3ZR': '2.0', '1NZ': '1.5', '2NZ': '1.3', '1NR': '1.3', '2NR': '1.5', '1KR': '1.0', '5VZ': '3.4',
+  '3RZ': '2.7', '2RZ': '2.4', '1MZ': '3.0', '3MZ': '3.3',
+};
+
+/** True when the manual's name shows this engine (by code or displacement). */
+export function engineMatches(name: string, engine?: string | null) {
+  const { disp, code } = engineFacts(engine);
+  const n = name.toUpperCase();
+  if (code && norm(n).includes(code)) return true;
+  return !!disp && new RegExp(`\\b${disp.replace('.', '\\.')}(L|\\b)`).test(n);
 }
 
 /** Text after the model in a variant name, or null when the name is another model. */
@@ -174,8 +210,8 @@ const TRIM_WORDS = new Set(['TRUCK', 'CHASSIS', 'BASE', 'SPORT', 'LIMITED', 'PRE
 /** Engine facts from the car's engine text, e.g. "2.5L 2AR-FE" → { disp: "2.5", code: "2ARFE" }. */
 export function engineFacts(engine?: string | null) {
   const e = (engine ?? '').toUpperCase();
-  const disp = e.match(/(\d\.\d)\s*L?/)?.[1] ?? null;
   const code = e.match(/\b(\d?[A-Z]{1,3}\d{0,3}-?[A-Z]{1,4}\d?)\b/)?.[1]?.replace('-', '') ?? null;
+  const disp = e.match(/(\d\.\d)\s*L?/)?.[1] ?? (code ? ENGINE_DISP[code.slice(0, 3)] : undefined) ?? null;
   return { disp, code: code && code.length >= 3 ? code : null };
 }
 
@@ -194,11 +230,9 @@ function variantScore(
   const name = v.name.toUpperCase();
   const rest = modelRest(v.name, model, prefixes) ?? name.slice(model.length).trim().replace(/^[,\s]+/, '');
   const firstWord = rest.split(/[\s,(]/)[0] ?? '';
-  const { disp, code } = engineFacts(engine);
   const carHybrid = /HYBRID/i.test(model) || /HYBRID|HV\b/i.test(engine ?? '');
   let score = 0;
-  if (code && norm(name).includes(code)) score += 6;
-  if (disp && new RegExp(`\\b${disp.replace('.', '\\.')}(L|\\b)`).test(name)) score += 5;
+  if (engineMatches(name, engine)) score += 6;
   if (/HYBRID/.test(name) !== carHybrid) score -= 10;
   if (/^[A-Z]{4,}$/.test(firstWord) && !TRIM_WORDS.has(firstWord) && firstWord !== 'HYBRID') score -= 8; // another model
   if (v.db === 'CHARM' && year <= 2011) score += 2; // OEM-style diagrams
@@ -207,8 +241,13 @@ function variantScore(
 }
 
 /** Picks the manual automatically when the model was found; null means the user must choose. */
-export function bestVariant(r: { variants: Variant[]; modelFound: boolean; ambiguous?: boolean }): Variant | null {
-  return r.modelFound && !r.ambiguous && r.variants.length ? r.variants[0] : null;
+export function bestVariant(r: {
+  variants: Variant[];
+  modelFound: boolean;
+  ambiguous?: boolean;
+  engineUnconfirmed?: boolean;
+}): Variant | null {
+  return r.modelFound && !r.ambiguous && !r.engineUnconfirmed && r.variants.length ? r.variants[0] : null;
 }
 
 function ulToTree(ul: HNode, pageUrl: string): TreeNode[] {
@@ -519,7 +558,7 @@ export function jdmHasMake(make: string) {
   return JDM_JAPAN.includes(m) || JDM_OTHER.includes(m);
 }
 
-function yearRange(title: string): [number, number] | null {
+export function yearRange(title: string): [number, number] | null {
   const m = title.match(/(19|20)(\d{2})\s*-\s*(?:((19|20)\d{2}))?/);
   if (!m) return null;
   const from = Number(m[1] + m[2]);
@@ -575,4 +614,11 @@ export async function jdmModelUrl(make: string, model: string): Promise<{ url: s
     models.find((n) => norm(n.title) === m) ??
     models.find((n) => m.startsWith(norm(n.title)) || norm(n.title).startsWith(m));
   return hit?.url ? { url: hit.url, exact: true } : { url: mk.url, exact: false };
+}
+
+/** LEMON's page for this make + year (for opening the website inside the app). */
+export async function lemonYearUrl(make: string, year: number): Promise<string> {
+  const base = await lemonBase();
+  const folder = await lemonMakeFolder(make).catch(() => null);
+  return folder ? `${base}/${encodeURIComponent(folder)}/${year}/` : `${base}/`;
 }

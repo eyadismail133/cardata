@@ -4,12 +4,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { Doc, Vehicle } from '../lib/db';
+import { engineKey, findEwdManuals, type EwdManual } from '../lib/ewd';
+import { kolhosnikiUrl } from '../lib/sources';
 import { colors, space } from '../lib/theme';
 import {
   bestVariant,
+  engineMatches,
   jdmHasMake,
+  jdmModelUrl,
   lemonVariants,
   lemonWiringHome,
+  lemonYearUrl,
   listSaved,
   type SavedDiagram,
   type TreeNode,
@@ -19,15 +24,20 @@ import {
 import { Tree } from './Tree';
 import { Button, Empty, Loading, Row, SectionTitle, s } from './ui';
 
+type Variants = { variants: Variant[]; modelFound: boolean; alias: string | null; ambiguous: boolean; engineUnconfirmed: boolean };
+
 /**
- * One screen, straight to the car: the system wiring list of this car's manual
- * (picked automatically), shown and saved inside the app. No website is opened.
+ * Straight to the car. Sources, best first:
+ *  1. Factory wiring manual (EWD) for this exact engine — export-market engines such as 1VD-FTV
+ *  2. LEMON / CHARM (US-market manuals), picked automatically only when the engine is confirmed
+ *  3. Any source as a website inside the app, for anything not covered natively
  */
 export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVehicleChange: (v: Vehicle) => void }) {
   const router = useRouter();
   const db = useSQLiteContext();
   const [saved, setSaved] = useState<SavedDiagram[]>([]);
   const [pdfs, setPdfs] = useState<Doc[]>([]);
+  const [factoryFirst, setFactoryFirst] = useState(false);
 
   useFocusEffect(
     useCallback(() => {
@@ -39,9 +49,18 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
   const openLemon = (n: TreeNode) =>
     router.push({ pathname: '/wiring', params: { url: n.url!, title: n.title, vehicleId: String(vehicle.id) } });
 
+  // keyed siblings: swapping the order doesn't reload either section
+  const factory = jdmHasMake(vehicle.make) ? <FactorySection key="factory" vehicle={vehicle} onEngineFound={setFactoryFirst} /> : null;
+  const lemon = (
+    <View key="lemon">
+      {factoryFirst && <SectionTitle>US-market manual (LEMON)</SectionTitle>}
+      <LemonSection vehicle={vehicle} onVehicleChange={onVehicleChange} onOpen={openLemon} />
+    </View>
+  );
+
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
-      <LemonSection vehicle={vehicle} onVehicleChange={onVehicleChange} onOpen={openLemon} />
+      {factoryFirst ? [factory, lemon] : [lemon, factory]}
 
       {saved.length + pdfs.length > 0 && (
         <>
@@ -69,22 +88,113 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
         </>
       )}
 
-      {jdmHasMake(vehicle.make) && (
-        <>
-          <SectionTitle>Japanese factory manuals</SectionTitle>
-          <Row
-            title={`JDM factory manuals · ${vehicle.make} ${vehicle.model}`}
-            subtitle="Japanese-market factory manuals by chassis code · open and save inside the app"
-            onPress={() =>
-              router.push({
-                pathname: '/jdm',
-                params: { make: vehicle.make, model: vehicle.model, year: String(vehicle.year), vehicleId: String(vehicle.id) },
-              })
-            }
-          />
-        </>
-      )}
+      <WebsitesSection vehicle={vehicle} />
     </ScrollView>
+  );
+}
+
+/** Factory wiring manuals (EWD) from JDM FSM, filtered to this car's engine. */
+function FactorySection({ vehicle, onEngineFound }: { vehicle: Vehicle; onEngineFound: (yes: boolean) => void }) {
+  const router = useRouter();
+  const [manuals, setManuals] = useState<EwdManual[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const key = engineKey(vehicle.engine);
+
+  useEffect(() => {
+    let alive = true;
+    findEwdManuals(vehicle)
+      .then((m) => {
+        if (!alive) return;
+        setManuals(m);
+        onEngineFound(m.some((x) => x.engineSystems > 0));
+      })
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, [vehicle, onEngineFound]);
+
+  const openFolder = () =>
+    router.push({
+      pathname: '/jdm',
+      params: { make: vehicle.make, model: vehicle.model, year: String(vehicle.year), vehicleId: String(vehicle.id), engine: vehicle.engine ?? '' },
+    });
+
+  return (
+    <View>
+      <SectionTitle>Factory wiring manual (all markets)</SectionTitle>
+      {!manuals && !failed && <Loading />}
+      {manuals?.map((m) => (
+        <Row
+          key={m.folder}
+          title={m.title}
+          subtitle={
+            m.site
+              ? m.engineSystems
+                ? `✓ ${m.engineSystems} systems for your ${key} engine · opens inside the app`
+                : !m.allSystems
+                  ? 'Factory wiring diagrams, relays and connectors · opens inside the app'
+                  : key
+                    ? `No ${key} systems in this manual · ${m.allSystems} systems for other engines`
+                    : `${m.allSystems} systems · add the engine to see only yours`
+              : 'PDF manual folder · opens inside the app'
+          }
+          onPress={() =>
+            m.site
+              ? router.push({
+                  pathname: '/ewd',
+                  params: { url: m.site, title: m.title, vehicleId: String(vehicle.id), engine: vehicle.engine ?? '' },
+                })
+              : router.push({ pathname: '/jdm', params: { url: m.folder, title: m.title, year: String(vehicle.year), vehicleId: String(vehicle.id), engine: vehicle.engine ?? '' } })
+          }
+        />
+      ))}
+      {(failed || manuals?.length === 0) && (
+        <Text style={[s.muted, { paddingHorizontal: space.lg, paddingBottom: space.sm }]}>
+          {failed ? 'Could not reach the factory manuals right now.' : `No factory wiring manual found for the ${vehicle.year} ${vehicle.model}.`}
+        </Text>
+      )}
+      <Row title={`All factory manuals · ${vehicle.make} ${vehicle.model}`} subtitle="Service manuals and wiring by chassis code" onPress={openFolder} />
+    </View>
+  );
+}
+
+/** Every source as a website inside the app — the way to reach anything not shown natively. */
+function WebsitesSection({ vehicle }: { vehicle: Vehicle }) {
+  const router = useRouter();
+  const [links, setLinks] = useState<{ title: string; subtitle: string; url: string }[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      const out: { title: string; subtitle: string; url: string }[] = [];
+      out.push({ title: 'LEMON Manuals website', subtitle: `${vehicle.make} ${vehicle.year} · all US-market manuals`, url: await lemonYearUrl(vehicle.make, vehicle.year) });
+      if (jdmHasMake(vehicle.make)) {
+        const j = await jdmModelUrl(vehicle.make, vehicle.model).catch(() => null);
+        if (j) out.push({ title: 'JDM FSM website', subtitle: `${vehicle.make} ${j.exact ? vehicle.model : ''} · factory manuals`, url: j.url });
+      }
+      const k = await kolhosnikiUrl(vehicle.make);
+      if (k) out.push({ title: 'Kolhosniki dealer wiring', subtitle: 'Needs a free Kolhosniki account: log in once inside the app', url: k });
+      if (alive) setLinks(out);
+    })().catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [vehicle]);
+
+  if (!links.length) return null;
+  return (
+    <>
+      <SectionTitle>Open the website inside the app</SectionTitle>
+      {links.map((l) => (
+        <Row
+          key={l.url}
+          title={l.title}
+          subtitle={l.subtitle}
+          onPress={() => router.push({ pathname: '/web', params: { url: l.url, vehicleId: String(vehicle.id) } })}
+        />
+      ))}
+    </>
   );
 }
 
@@ -96,7 +206,7 @@ function LemonSection({
   onOpen: (n: TreeNode) => void;
 }) {
   const db = useSQLiteContext();
-  const [variants, setVariants] = useState<{ variants: Variant[]; modelFound: boolean; alias: string | null; ambiguous: boolean } | null>(null);
+  const [variants, setVariants] = useState<Variants | null>(null);
   const [home, setHome] = useState<WiringHome | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -162,7 +272,7 @@ function LemonSection({
   if (error)
     return (
       <View style={{ padding: space.lg, gap: space.sm }}>
-        <Text style={s.muted}>Could not load the wiring manual: {error}</Text>
+        <Text style={s.muted}>Could not load the US-market manual: {error}</Text>
         <Button title="Retry" variant="secondary" onPress={retry} />
         {vehicle.wiring_variant && <Button title="Use another manual" variant="secondary" onPress={showPicker} />}
       </View>
@@ -170,17 +280,19 @@ function LemonSection({
 
   if (!vehicle.wiring_variant || choosing) {
     if (!variants) return <Loading />;
-    if (!variants.variants.length) return <Empty text={`No ${vehicle.year} ${vehicle.make} manuals found. Try "More sources" below.`} />;
+    if (!variants.variants.length) return <Empty text={`No ${vehicle.year} ${vehicle.make} manuals on LEMON. Use the factory manual or the websites below.`} />;
     return (
       <View>
         <Text style={[s.muted, { padding: space.lg, paddingBottom: space.sm }]}>
-          {variants.alias
-            ? `${vehicle.model} is sold in the US as the ${variants.alias} (same wiring). Choose the manual:`
-            : variants.ambiguous
-              ? `“${vehicle.model}” comes in several versions (e.g. 1500 / 2500 / 3500) with different wiring. Choose yours:`
-              : variants.modelFound
-              ? 'Choose the manual for this car. Trim levels (L, LE, SE…) share the same wiring — only engine matters.'
-              : `“${vehicle.model}” wasn’t found for ${vehicle.year}. Choose the right model:`}
+          {variants.engineUnconfirmed
+            ? `These are US-market manuals; none of them shows your ${vehicle.engine} engine, so the wiring may differ. Prefer the factory manual for your engine, or pick one anyway:`
+            : variants.alias
+              ? `${vehicle.model} is sold in the US as the ${variants.alias} (same wiring). Choose the manual:`
+              : variants.ambiguous
+                ? `“${vehicle.model}” comes in several versions (e.g. 1500 / 2500 / 3500) with different wiring. Choose yours:`
+                : variants.modelFound
+                  ? 'Choose the manual for this car. Trim levels (L, LE, SE…) share the same wiring — only engine matters.'
+                  : `“${vehicle.model}” wasn’t found for ${vehicle.year}. Choose the right model:`}
         </Text>
         {variants.variants.map((v, i) => (
           <Pressable key={v.url} onPress={() => choose(v)}>
@@ -188,13 +300,13 @@ function LemonSection({
               <View
                 style={{
                   padding: space.lg, borderBottomWidth: 1, borderBottomColor: colors.border,
-                  backgroundColor: pressed ? colors.cardAlt : i === 0 && variants.modelFound ? '#2A2410' : colors.card,
+                  backgroundColor: pressed ? colors.cardAlt : v.match ? '#2A2410' : colors.card,
                 }}
               >
                 <Text style={{ color: colors.text, fontSize: 15, fontWeight: '600' }}>{v.name}</Text>
                 <Text style={{ color: v.match ? colors.accent : colors.muted, fontSize: 12, marginTop: 2 }}>
                   {v.db === 'LEMON' ? 'LEMON (newer data)' : 'CHARM (factory-style diagrams)'}
-                  {v.match ? ' · matches your engine' : i === 0 && variants.modelFound ? ' · best match' : ''}
+                  {v.match ? ' · matches your engine' : i === 0 && variants.modelFound && !variants.engineUnconfirmed ? ' · best match' : ''}
                 </Text>
               </View>
             )}
@@ -204,6 +316,9 @@ function LemonSection({
     );
   }
 
+  const vName = vehicle.wiring_variant_name ?? '';
+  const mismatch = !!vehicle.engine && /\d\.\dL?\b/i.test(vName) && !engineMatches(vName, vehicle.engine);
+
   return (
     <View>
       <Pressable onPress={showPicker} style={{ paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: colors.card }}>
@@ -212,6 +327,11 @@ function LemonSection({
           {'  '}
           <Text style={{ color: colors.accent, fontWeight: '700' }}>Change</Text>
         </Text>
+        {mismatch && (
+          <Text style={{ color: colors.danger, fontSize: 13, marginTop: 4 }}>
+            This manual doesn’t show your {vehicle.engine} engine: engine wiring may differ. Use the factory manual for your engine.
+          </Text>
+        )}
         {!vehicle.engine && (
           <Text style={[s.muted, { marginTop: 2 }]}>Tip: add the engine (or decode the VIN) and only that engine’s diagrams are shown.</Text>
         )}
