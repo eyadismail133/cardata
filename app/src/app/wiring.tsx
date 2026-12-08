@@ -64,17 +64,17 @@ export default function WiringPage() {
     };
   }, [url, attempt, vehicleId]);
 
+  // Everything stays inside the app: links into the manual open natively, anything else is hidden.
+  const inManual = useCallback(
+    (n: TreeNode) => !!n.url && n.url.split('/')[2] === url.split('/')[2] && !/\/about\.html$/.test(n.url),
+    [url],
+  );
   const open = useCallback(
     (n: TreeNode) => {
-      if (!n.url) return;
-      const sameSite = n.url.split('/')[2] === url.split('/')[2];
-      router.push(
-        sameSite && !n.url.includes('/hyperlink/')
-          ? { pathname: '/wiring', params: { url: n.url, title: n.title, vehicleId: vehicleId ?? '' } }
-          : { pathname: '/web', params: { url: n.url, vehicleId: vehicleId ?? '' } },
-      );
+      if (!inManual(n)) return;
+      router.push({ pathname: '/wiring', params: { url: n.url!, title: n.title, vehicleId: vehicleId ?? '' } });
     },
-    [router, url, vehicleId],
+    [router, vehicleId, inManual],
   );
 
   if (error)
@@ -113,10 +113,10 @@ export default function WiringPage() {
             );
           return <Diagram key={i} src={local[b.src] ?? b.src} title={page.title} />;
         })}
-        {page.related.length > 0 && (
+        {page.related.some(inManual) && (
           <>
-            <SectionTitle>Related</SectionTitle>
-            <Tree nodes={page.related} onOpen={open} />
+            <SectionTitle>Related in this manual</SectionTitle>
+            <Tree nodes={page.related.filter(inManual)} onOpen={open} />
           </>
         )}
       </ScrollView>

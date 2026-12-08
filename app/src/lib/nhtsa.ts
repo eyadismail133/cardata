@@ -45,11 +45,14 @@ export async function getMakes(): Promise<string[]> {
 }
 
 export async function getModels(make: string): Promise<string[]> {
-  return cached(`vpic:models:${make}`, async () => {
-    const r = await getJson<{ Results: { Model_Name: string }[] }>(
+  return cached(`vpic:models2:${make}`, async () => {
+    const r = await getJson<{ Results: { Make_Name: string; Model_Name: string }[] }>(
       `${VPIC}/GetModelsForMake/${encodeURIComponent(make)}?format=json`,
     );
-    return [...new Set(r.Results.map((m) => m.Model_Name.trim()))].sort((a, b) => a.localeCompare(b));
+    // vPIC matches the make as "contains": RAM also returns Ram-Lin, Brammo, RamVac… keep only this make
+    const exact = r.Results.filter((m) => m.Make_Name.trim().toUpperCase() === make.trim().toUpperCase());
+    const rows = exact.length ? exact : r.Results;
+    return [...new Set(rows.map((m) => m.Model_Name.trim()))].sort((a, b) => a.localeCompare(b));
   });
 }
 

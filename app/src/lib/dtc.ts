@@ -187,14 +187,14 @@ const ROWS: Row[] = [
 
 const HINTS: { match: RegExp; system: string; checks: string[] }[] = [
   { match: /^P00[1-2]/, system: 'Variable valve timing', checks: ['Oil level & grade', 'OCV/VVT solenoid resistance and wiring', 'Timing chain stretch / marks', 'Cam & crank sensor signals'] },
-  { match: /^P00[3-6]|^P013[5-9]|^P014|^P015|^P0155/, system: 'Oxygen sensors', checks: ['Heater fuse and supply voltage', 'Heater resistance', 'Signal wire for shorts/chafing', 'Exhaust leaks before the sensor'] },
-  { match: /^P008|^P009|^P019|^P023|^P0627/, system: 'Fuel delivery', checks: ['Fuel pressure (key-on / running)', 'Fuel pump relay, fuse and ground', 'Filter / regulator', 'Rail pressure sensor 5 V reference & signal'] },
+  { match: /^P00[3-6]|^P01[3-6]/, system: 'Oxygen sensors', checks: ['Heater fuse and supply voltage', 'Heater resistance', 'Signal wire for shorts/chafing', 'Exhaust leaks before the sensor'] },
+  { match: /^P008|^P009|^P019|^P0230|^P0627/, system: 'Fuel delivery', checks: ['Fuel pressure (key-on / running)', 'Fuel pump relay, fuse and ground', 'Filter / regulator', 'Rail pressure sensor 5 V reference & signal'] },
   { match: /^P010/, system: 'Air metering (MAF/MAP)', checks: ['Air leaks after the MAF', 'Dirty MAF element', 'Sensor 5 V / 12 V supply and ground', 'Signal voltage at idle and 2500 rpm'] },
   { match: /^P011|^P012[5-8]/, system: 'Temperature sensors / thermostat', checks: ['Sensor resistance vs temperature chart', 'Connector corrosion', 'Thermostat opening temperature'] },
   { match: /^P012[0-3]|^P022|^P21[0-3]/, system: 'Throttle / pedal (drive-by-wire)', checks: ['Throttle body carbon', 'TPS/APP 5 V reference and ground', 'Signal sweep without dropouts', 'Throttle relearn procedure after cleaning'] },
   { match: /^P017|^P2187|^P209/, system: 'Fuel trim', checks: ['Vacuum / intake leaks', 'Fuel pressure', 'MAF reading', 'Injector balance', 'Exhaust leaks before O2 sensor'] },
   { match: /^P020/, system: 'Injectors', checks: ['Injector resistance', 'Supply voltage on injector feed', 'ECM driver signal (noid light / scope)', 'Harness continuity to ECM pin'] },
-  { match: /^P02[1-9]/, system: 'Engine protection / boost', checks: ['Coolant level & fan operation', 'Boost hoses and intercooler leaks', 'Wastegate / VGT actuator', 'Boost sensor signal'] },
+  { match: /^P021[7-9]|^P023[4-9]|^P029|^P2263/, system: 'Engine protection / boost', checks: ['Coolant level & fan operation', 'Boost hoses and intercooler leaks', 'Wastegate / VGT actuator', 'Boost sensor signal'] },
   { match: /^P030/, system: 'Misfire', checks: ['Swap coil/plug to another cylinder', 'Injector on the affected cylinder', 'Compression / leak-down', 'Vacuum leak near the cylinder'] },
   { match: /^P03[2-4]/, system: 'Ignition sensors (knock/crank/cam)', checks: ['Sensor air gap and mounting torque', 'Shielded wire integrity', 'Reluctor / tone ring damage', 'Signal with scope'] },
   { match: /^P035|^P038/, system: 'Ignition coils / glow plugs', checks: ['Coil primary supply & ground', 'ECM trigger signal', 'Glow plug resistance and relay'] },
@@ -210,9 +210,19 @@ const HINTS: { match: RegExp; system: string; checks: string[] }[] = [
   { match: /^U/, system: 'Network (CAN)', checks: ['CAN-H ≈ 2.5–3.5 V, CAN-L ≈ 1.5–2.5 V', 'Resistance CAN-H to CAN-L ≈ 60 Ω (key off, battery disconnected)', 'Module powers & grounds', 'Water ingress in connectors'] },
 ];
 
-export type DtcInfo = { code: string; title: string; system: string; checks: string[]; generic: boolean };
+export type DtcInfo = {
+  code: string;
+  title: string;
+  system: string;
+  checks: string[];
+  /** true: title is from the built-in SAE J2012 list. false: only the code structure is known. */
+  generic: boolean;
+  /** who defines this code's meaning */
+  owner: 'SAE (same on every car)' | 'Manufacturer (differs per brand)' | 'Reserved';
+};
 
 const MAP = new Map(ROWS.map(([c, t]) => [c, t]));
+export const CODE_COUNT = ROWS.length;
 
 const AREA: Record<string, string> = {
   P: 'Powertrain (engine / transmission)',
@@ -221,22 +231,69 @@ const AREA: Record<string, string> = {
   U: 'Network / communication',
 };
 
+/** Who defines the code (SAE J2012 code ranges). */
+function ownerOf(code: string): DtcInfo['owner'] {
+  const d = code[1];
+  if (code[0] === 'P') {
+    if (d === '0' || d === '2') return 'SAE (same on every car)';
+    if (d === '1') return 'Manufacturer (differs per brand)';
+    // P3000–P33FF manufacturer, P3400–P3FFF SAE
+    return /^P3[0-3]/.test(code) ? 'Manufacturer (differs per brand)' : 'SAE (same on every car)';
+  }
+  if (d === '0') return 'SAE (same on every car)';
+  if (d === '1' || d === '2') return 'Manufacturer (differs per brand)';
+  return 'Reserved';
+}
+
+/** Sub-system from the 3rd character (SAE J2012) — certain for SAE powertrain codes. */
+function subsystemOf(code: string): string | null {
+  const c = code[2];
+  if (code.startsWith('P0')) {
+    return (
+      ({
+        '0': 'Fuel & air metering / auxiliary emission controls', '1': 'Fuel & air metering', '2': 'Fuel & air metering (injector circuit)',
+        '3': 'Ignition system or misfire', '4': 'Auxiliary emission controls', '5': 'Vehicle speed, idle control & auxiliary inputs',
+        '6': 'Computer & output circuits', '7': 'Transmission', '8': 'Transmission', '9': 'Transmission',
+        A: 'Hybrid propulsion', B: 'Hybrid propulsion', C: 'Hybrid propulsion',
+      } as Record<string, string>)[c] ?? null
+    );
+  }
+  if (code.startsWith('P2')) {
+    return (
+      ({
+        '0': 'Fuel & air metering / auxiliary emission controls', '1': 'Fuel & air metering', '2': 'Fuel & air metering',
+        '3': 'Ignition system or misfire', '4': 'Auxiliary emission controls', '5': 'Auxiliary inputs',
+        '6': 'Computer & output circuits', '7': 'Transmission', A: 'Fuel & air metering',
+      } as Record<string, string>)[c] ?? null
+    );
+  }
+  if (code.startsWith('P34')) return 'Cylinder deactivation';
+  return null;
+}
+
+const GENERIC_CHECKS = ['Read freeze-frame data', 'Check related fuses, grounds and connectors', 'Use the wiring diagram for the circuit'];
+
 export function describeCode(raw: string): DtcInfo | null {
   const code = raw.trim().toUpperCase();
   if (!/^[PBCU][0-3][0-9A-F]{3}$/.test(code)) return null;
-  const hint = HINTS.find((h) => h.match.test(code));
   const title = MAP.get(code);
-  const manufacturerSpecific = code[1] === '1' || code[1] === '3';
+  const owner = ownerOf(code);
+  if (title) {
+    const hint = HINTS.find((h) => h.match.test(code));
+    return { code, title, owner, generic: true, system: hint?.system ?? AREA[code[0]], checks: hint?.checks ?? GENERIC_CHECKS };
+  }
+  // Not in the verified list: say only what the code structure tells for sure.
+  const sub = subsystemOf(code);
   return {
     code,
+    owner,
+    generic: false,
     title:
-      title ??
-      (manufacturerSpecific
-        ? `Manufacturer-specific ${AREA[code[0]].split(' (')[0].toLowerCase()} code – check the brand DTC list in this car's library`
-        : `${AREA[code[0]]} code – not in the built-in list`),
-    system: hint?.system ?? AREA[code[0]],
-    checks: hint?.checks ?? ['Read freeze-frame data', 'Check related fuses, grounds and connectors', 'Consult the wiring diagram for the circuit'],
-    generic: !!title,
+      owner === 'Manufacturer (differs per brand)'
+        ? 'Brand-specific code: its meaning depends on the make. Look it up in this car’s manual or the brand’s DTC list.'
+        : 'Not in the offline list, so its exact meaning isn’t confirmed. Look it up in this car’s manual before repairing.',
+    system: sub ? `${AREA[code[0]]} · ${sub}` : AREA[code[0]],
+    checks: GENERIC_CHECKS,
   };
 }
 

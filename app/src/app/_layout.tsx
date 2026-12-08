@@ -25,7 +25,6 @@ export default function RootLayout() {
         <Stack.Screen name="vehicle/[id]" options={{ title: 'Vehicle' }} />
         <Stack.Screen name="dtc" options={{ title: 'Trouble codes' }} />
         <Stack.Screen name="viewer" options={{ title: 'Viewer' }} />
-        <Stack.Screen name="web" options={{ title: 'Browser' }} />
         <Stack.Screen name="note" options={{ title: 'Note' }} />
         <Stack.Screen name="settings" options={{ title: 'Settings' }} />
         <Stack.Screen name="wiring" options={{ title: 'Wiring' }} />

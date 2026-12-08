@@ -5,7 +5,7 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 
 import { Tree } from '../components/Tree';
 import { Button, Empty, Loading, s } from '../components/ui';
-import { getOrDownloadPdf } from '../lib/library';
+import { downloadToLibrary, getOrDownloadPdf } from '../lib/library';
 import { space } from '../lib/theme';
 import { jdmList, jdmModelUrl, type TreeNode } from '../lib/wiring';
 
@@ -51,7 +51,19 @@ export default function JdmScreen() {
       } finally {
         setBusy(false);
       }
-    } else router.push({ pathname: '/web', params: { url: n.url!, vehicleId: p.vehicleId ?? '' } });
+    } else {
+      // ZIP / HTML / image manuals: keep them on the phone and open them from the car's library (no website)
+      if (!p.vehicleId) return;
+      setBusy(true);
+      try {
+        const count = await downloadToLibrary(db, Number(p.vehicleId), n.url!, n.title, n.note ? 'wiring' : 'manual');
+        Alert.alert('Saved on this phone', `${count} item${count === 1 ? '' : 's'} added. Open it from the car’s “Offline library” tab.`);
+      } catch (e) {
+        Alert.alert('Download failed', String(e));
+      } finally {
+        setBusy(false);
+      }
+    }
   };
 
   return (

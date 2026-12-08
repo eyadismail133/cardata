@@ -11,14 +11,12 @@ import { Button, Card, Chip, Empty, Loading, Row, SectionTitle, s } from '../../
 import { DOC_CATEGORIES, vehicleLabel, type Doc, type DocCategory, type Note, type Vehicle } from '../../lib/db';
 import { deleteDoc, formatSize, importFromDevice, openExternally } from '../../lib/library';
 import { getRecalls, type Recall } from '../../lib/nhtsa';
-import { sourcesFor, type SourceLink } from '../../lib/sources';
 import { colors, space } from '../../lib/theme';
 
-type Tab = 'wiring' | 'library' | 'online' | 'recalls' | 'notes';
+type Tab = 'wiring' | 'library' | 'recalls' | 'notes';
 const TABS: { key: Tab; label: string }[] = [
   { key: 'wiring', label: '⚡ Wiring' },
   { key: 'library', label: 'Offline library' },
-  { key: 'online', label: 'Online sources' },
   { key: 'recalls', label: 'Recalls' },
   { key: 'notes', label: 'Notes & pinouts' },
 ];
@@ -48,7 +46,6 @@ export default function VehicleHub() {
       </View>
       {tab === 'wiring' && <WiringTab vehicle={vehicle} onVehicleChange={setVehicle} />}
       {tab === 'library' && <Library vehicle={vehicle} />}
-      {tab === 'online' && <Online vehicle={vehicle} />}
       {tab === 'recalls' && <Recalls vehicle={vehicle} />}
       {tab === 'notes' && <Notes vehicle={vehicle} />}
     </View>
@@ -153,7 +150,7 @@ function Library({ vehicle }: { vehicle: Vehicle }) {
             <Empty
               text={
                 'Nothing saved for this car yet.\n\n• Import PDFs, images or ZIP manuals from your phone\n' +
-                '• Take photos of fuse boxes / connectors\n• Or open "Online sources" and tap Save on any page or file\n\n' +
+                '• Take photos of fuse boxes / connectors\n• Diagrams you open in the Wiring tab are saved automatically\n\n' +
                 'Everything saved here stays on the phone and works without internet.'
               }
             />
@@ -168,35 +165,6 @@ function Library({ vehicle }: { vehicle: Vehicle }) {
         onSave={doImport}
       />
     </View>
-  );
-}
-
-function Online({ vehicle }: { vehicle: Vehicle }) {
-  const router = useRouter();
-  const [links, setLinks] = useState<SourceLink[] | null>(null);
-  useEffect(() => {
-    sourcesFor(vehicle.make, vehicle.year).then(setLinks);
-  }, [vehicle.make, vehicle.year]);
-  if (!links) return <Loading />;
-  return (
-    <ScrollView>
-      <Text style={[s.muted, { paddingHorizontal: space.lg, paddingBottom: space.sm }]}>
-        Opens inside the app. Use “Save” in the browser to keep a page or file in this car’s offline library.
-      </Text>
-      {links.map((l) => (
-        <Row
-          key={l.url}
-          title={l.title}
-          subtitle={l.subtitle}
-          onPress={() => router.push({ pathname: '/web', params: { url: l.url, vehicleId: String(vehicle.id) } })}
-        />
-      ))}
-      <Row
-        title="Trouble code lookup"
-        subtitle="Built-in generic OBD-II list (offline)"
-        onPress={() => router.push('/dtc')}
-      />
-    </ScrollView>
   );
 }
 

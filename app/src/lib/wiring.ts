@@ -83,8 +83,22 @@ async function lemonMakeFolder(make: string): Promise<string | null> {
     );
   });
   const want = norm(make);
-  return makes.find((m) => norm(m) === want) ?? makes.find((m) => want.startsWith(norm(m)) || norm(m).startsWith(want)) ?? null;
+  const alias = MAKE_FOLDERS[want];
+  return (
+    (alias && makes.find((m) => norm(m) === norm(alias))) ||
+    makes.find((m) => norm(m) === want) ||
+    makes.find((m) => want.startsWith(norm(m)) || norm(m).startsWith(want)) ||
+    null
+  );
 }
+
+/** LEMON folder for makes it files under a combined name. */
+const MAKE_FOLDERS: Record<string, string> = {
+  RAM: 'Dodge and Ram',
+  DODGE: 'Dodge and Ram',
+  NISSAN: 'Nissan-Datsun',
+  DATSUN: 'Nissan-Datsun',
+};
 
 /** All manual variants for make/year; those matching the model (and engine) are flagged. */
 export async function lemonVariants(make: string, year: number, model: string, engine?: string | null) {
@@ -111,10 +125,13 @@ export async function lemonVariants(make: string, year: number, model: string, e
     walk(root);
     return out;
   });
-  const eng = engine ? norm(engine.split(' ').pop() ?? '') : '';
+  // Strict: the model starts the name, or follows only the make ("RAM 1500 Truck…" for model "1500").
+  // Loose fallback: the model appears anywhere (old behaviour).
+  const prefixes = new Set(['', norm(make), ...(MAKE_FOLDERS[norm(make)] ?? '').split(/\s+/).map(norm)]);
   const byName = (name: string) => {
     const m = norm(name);
-    return all.filter((v) => norm(v.name).startsWith(m) || (m.length > 3 && norm(v.name).includes(m)));
+    const strict = all.filter((v) => modelRest(v.name, name, prefixes) !== null);
+    return strict.length ? strict : all.filter((v) => norm(v.name).startsWith(m) || (m.length > 3 && norm(v.name).includes(m)));
   };
   let forModel = byName(model);
   // Middle-East / export names → the US name LEMON uses
@@ -123,12 +140,75 @@ export async function lemonVariants(make: string, year: number, model: string, e
     alias = MODEL_ALIASES[norm(model)];
     forModel = byName(alias);
   }
-  const list: Variant[] = (forModel.length ? forModel : all).map((v) => ({
-    ...v,
-    match: forModel.length > 0 && !!eng && eng.length >= 3 && norm(v.name).includes(eng),
-  }));
-  list.sort((a, b) => Number(b.match) - Number(a.match));
-  return { variants: list, modelFound: forModel.length > 0, alias };
+  const wanted = alias ?? model;
+  const list: Variant[] = (forModel.length ? forModel : all)
+    .map((v) => ({ v, score: forModel.length ? variantScore(v, wanted, year, engine, prefixes) : 0 }))
+    .sort((a, b) => b.score - a.score)
+    .map(({ v, score }) => ({ ...v, match: score >= 5 }));
+  // e.g. Dodge "Ram" covers RAM 1500 / 2500 / 3500: the name alone can't tell which, so let the user pick
+  const series = new Set(
+    forModel.map((v) => (modelRest(v.name, wanted, prefixes) ?? '').match(/^(\d{3,4})\b/)?.[1]).filter(Boolean),
+  );
+  return { variants: list, modelFound: forModel.length > 0, alias, ambiguous: series.size > 1 };
+}
+
+/** Text after the model in a variant name, or null when the name is another model. */
+function modelRest(variant: string, model: string, prefixes: Set<string>): string | null {
+  const name = variant.toUpperCase();
+  const want = model.toUpperCase().trim();
+  let at = -1;
+  for (let i = name.indexOf(want); i >= 0; i = name.indexOf(want, i + 1)) {
+    const before = name[i - 1];
+    const after = name[i + want.length];
+    if ((i === 0 || /[\s,(]/.test(before)) && (after === undefined || /[\s,(/-]/.test(after))) {
+      at = i;
+      break;
+    }
+  }
+  if (at < 0 || !prefixes.has(norm(name.slice(0, at)))) return null;
+  return name.slice(at + want.length).trim().replace(/^[,\s]+/, '');
+}
+
+const TRIM_WORDS = new Set(['TRUCK', 'CHASSIS', 'BASE', 'SPORT', 'LIMITED', 'PREMIUM', 'TOURING', 'PLATINUM', 'LUXURY', 'PLUS', 'STANDARD', 'AUTOMATIC', 'GRANDE', 'SPECIAL']);
+
+/** Engine facts from the car's engine text, e.g. "2.5L 2AR-FE" → { disp: "2.5", code: "2ARFE" }. */
+export function engineFacts(engine?: string | null) {
+  const e = (engine ?? '').toUpperCase();
+  const disp = e.match(/(\d\.\d)\s*L?/)?.[1] ?? null;
+  const code = e.match(/\b(\d?[A-Z]{1,3}\d{0,3}-?[A-Z]{1,4}\d?)\b/)?.[1]?.replace('-', '') ?? null;
+  return { disp, code: code && code.length >= 3 ? code : null };
+}
+
+/**
+ * How well a LEMON/CHARM manual variant fits the car. Trims (L, LE, SE…) share the
+ * same wiring, so only engine, hybrid and "a different model with the same prefix"
+ * (Camry vs Camry Solara) really matter.
+ */
+function variantScore(
+  v: { name: string; db: string },
+  model: string,
+  year: number,
+  engine?: string | null,
+  prefixes: Set<string> = new Set(['']),
+) {
+  const name = v.name.toUpperCase();
+  const rest = modelRest(v.name, model, prefixes) ?? name.slice(model.length).trim().replace(/^[,\s]+/, '');
+  const firstWord = rest.split(/[\s,(]/)[0] ?? '';
+  const { disp, code } = engineFacts(engine);
+  const carHybrid = /HYBRID/i.test(model) || /HYBRID|HV\b/i.test(engine ?? '');
+  let score = 0;
+  if (code && norm(name).includes(code)) score += 6;
+  if (disp && new RegExp(`\\b${disp.replace('.', '\\.')}(L|\\b)`).test(name)) score += 5;
+  if (/HYBRID/.test(name) !== carHybrid) score -= 10;
+  if (/^[A-Z]{4,}$/.test(firstWord) && !TRIM_WORDS.has(firstWord) && firstWord !== 'HYBRID') score -= 8; // another model
+  if (v.db === 'CHARM' && year <= 2011) score += 2; // OEM-style diagrams
+  if (v.db === 'LEMON' && year > 2011) score += 1;
+  return score;
+}
+
+/** Picks the manual automatically when the model was found; null means the user must choose. */
+export function bestVariant(r: { variants: Variant[]; modelFound: boolean; ambiguous?: boolean }): Variant | null {
+  return r.modelFound && !r.ambiguous && r.variants.length ? r.variants[0] : null;
 }
 
 function ulToTree(ul: HNode, pageUrl: string): TreeNode[] {
@@ -152,53 +232,162 @@ function leaves(nodes: TreeNode[], out: TreeNode[] = []) {
   return out;
 }
 
-/** Entry points for wiring in one manual (handles both CHARM- and LEMON-style manuals). */
-export async function lemonWiringIndex(variantUrl: string, refresh = false): Promise<TreeNode[]> {
-  return cachedJson(
-    `lemon:wiringIndex:${variantUrl}`,
-    async () => {
-      const url = `${variantUrl}Repair%20and%20Diagnosis/`;
-      const main = mainOf(parseHtml(await fetchText(url, 90000)));
-      const ul = main.children.find((c) => c.tag === 'ul');
-      const tree = ul ? ulToTree(ul, url) : [];
+/**
+ * What the Wiring tab shows for one manual:
+ *  - systems: the list of system diagrams (A/C, ABS, Engine, Starting/Charging…), opened directly
+ *  - extras:  connector views, component / fuse & relay locations, abbreviations
+ */
+export type WiringHome = { systems: TreeNode[]; extras: TreeNode[] };
 
-      // CHARM layout: Diagrams > Electrical Diagrams / Connector Views, plus Locations
+const isNoise = (t: string) => /^Using .*Wiring Diagrams$/i.test(t) || /^Diagram Information/i.test(t);
+
+/** Keeps only the engine sub-folders that fit this car (e.g. "2.5L" but not "3.5L" / "2.5L Hybrid"). */
+function forEngine(nodes: TreeNode[], engine: string | null | undefined, hybrid: boolean): TreeNode[] {
+  const { disp } = engineFacts(engine);
+  return nodes
+    .filter((n) => !isNoise(n.title))
+    .map((n) => {
+      if (!n.children) return n;
+      const kids = forEngine(n.children, engine, hybrid);
+      const engineKids = kids.filter((k) => /^\d\.\dL/.test(k.title));
+      if (engineKids.length === kids.length && kids.length > 1) {
+        const fit = kids.filter(
+          (k) => (!disp || k.title.startsWith(`${disp}L`)) && /hybrid/i.test(k.title) === hybrid,
+        );
+        // exactly one engine fits → open it directly, no extra tap
+        if (fit.length === 1) return { ...fit[0], title: n.title, note: fit[0].title };
+        if (fit.length > 1) return { ...n, children: fit };
+      }
+      return { ...n, children: kids };
+    });
+}
+
+export async function lemonWiringHome(
+  variantUrl: string,
+  car: { model: string; engine?: string | null },
+  refresh = false,
+): Promise<WiringHome> {
+  const raw = await cachedJson<WiringHome>(
+    `lemon:wiringHome2:${variantUrl}`,
+    async () => {
+      const tree = await manualTree(`${variantUrl}Repair%20and%20Diagnosis/`, refresh);
+
+      // CHARM layout: Diagrams > Electrical Diagrams (system folders) / Connector Views / Components…
       const diagrams = tree.find((n) => n.title === 'Diagrams' && n.children);
-      if (diagrams) {
-        const pick = (t: string) => diagrams.children!.find((n) => n.title === t);
-        const sections = [
-          pick('Electrical Diagrams'),
-          pick('Connector Views'),
-          tree.find((n) => n.title === 'Locations'),
-          pick('Diagram Information and Instructions'),
-        ].filter(Boolean) as TreeNode[];
-        if (sections.length) return sections;
+      const charmSystems = diagrams?.children?.find((n) => n.title === 'Electrical Diagrams');
+      if (diagrams && charmSystems?.children) {
+        const pick = (t: string, label: string) => {
+          const n = diagrams.children!.find((c) => c.title === t);
+          return n ? { ...n, title: label } : null;
+        };
+        return {
+          systems: charmSystems.children,
+          extras: [
+            pick('Connector Views', 'Connector views'),
+            pick('Components', 'Component locations'),
+            pick('Grounds', 'Ground points'),
+          ].filter(Boolean) as TreeNode[],
+        };
       }
 
-      // LEMON layout: wiring pages scattered under Quick Lookups / Electrical
+      // LEMON layout: "System Wiring Diagrams" page lists every system
       const all = leaves(tree);
+      const swd = all.find((n) => /^System Wiring Diagrams$/i.test(n.title));
+      const systems = swd?.url ? (await getDiagramPage(swd.url, refresh)).tree : [];
       const wanted: [RegExp, string][] = [
-        [/^System Wiring Diagrams$/i, 'System wiring diagrams'],
-        [/OEM Overall Electrical Wiring Diagram$/i, 'OEM overall wiring diagram'],
-        [/Connector End Views$/i, 'Connector end views'],
-        [/Electrical Component Locations$/i, 'Component locations'],
+        [/Connector End Views/i, 'Connector views'],
+        [/^Electrical Component Locations$/i, 'Component locations'],
+        [/Fuse\/Relay Locations|Fuse.*Relay.*Locations/i, 'Fuse & relay locations'],
+        [/OEM Overall Electrical Wiring Diagram/i, 'OEM overall wiring diagram'],
         [/Wiring Diagram Abbreviations$/i, 'Wiring abbreviations'],
       ];
-      const out: TreeNode[] = [];
+      const extras: TreeNode[] = [];
       for (const [re, label] of wanted) {
-        const hit = all.find((n) => re.test(n.title));
-        if (hit) out.push({ ...hit, title: label });
+        const hits = all.filter((n) => re.test(n.title));
+        const seen = new Set<string>();
+        for (const h of hits) {
+          if (seen.has(h.title)) continue; // same page is linked from several folders
+          seen.add(h.title);
+          const variant = h.title.match(/\(([^)]*Hybrid[^)]*)\)/i)?.[1];
+          extras.push({ ...h, title: variant ? `${label} (${variant})` : label });
+        }
       }
-      if (out.length) return out;
-      // Fallback: anything that mentions wiring/electrical diagrams
-      return all.filter((n) => /wiring|electrical diagram/i.test(n.title)).slice(0, 40);
+      if (!systems.length && !extras.length) {
+        return { systems: all.filter((n) => /wiring|electrical diagram/i.test(n.title)).slice(0, 40), extras: [] };
+      }
+      return { systems, extras };
+    },
+    refresh,
+  );
+  const hybrid = /hybrid/i.test(car.model) || /hybrid/i.test(car.engine ?? '');
+  return {
+    systems: forEngine(raw.systems, car.engine, hybrid),
+    // "(Except Hybrid)" vs "(Hybrid)" connector views: keep the one for this car
+    extras: raw.extras
+      .filter((n) => {
+        const m = n.title.match(/\(([^)]*)\)$/);
+        if (!m) return true;
+        return /except hybrid/i.test(m[1]) ? !hybrid : /hybrid/i.test(m[1]) ? hybrid : true;
+      })
+      .map((n) => ({ ...n, title: n.title.replace(/\s*\([^)]*hybrid[^)]*\)$/i, '') })),
+  };
+}
+
+/** The whole "Repair and Diagnosis" tree of one manual (big page: fetched once, then kept). */
+async function manualTree(rdUrl: string, refresh = false): Promise<TreeNode[]> {
+  return cachedJson(
+    `lemon:tree:${rdUrl}`,
+    async () => {
+      const main = mainOf(parseHtml(await fetchText(rdUrl, 120000)));
+      const ul = main.children.find((c) => c.tag === 'ul');
+      return ul ? ulToTree(ul, rdUrl) : [];
     },
     refresh,
   );
 }
 
+const isHyperlink = (url: string) => /\/hyperlink\//.test(url);
+
+/**
+ * Diagram pages link to other parts of the manual as "/hyperlink/<manual>/Repair and Diagnosis/<Section>".
+ * The site answers those with the whole manual, so find the section in the manual's tree here instead.
+ */
+async function resolveHyperlink(url: string, refresh: boolean): Promise<DiagramPage> {
+  const clean = url.replace('/hyperlink/', '/').replace(/\/?$/, '/');
+  const i = clean.indexOf('Repair%20and%20Diagnosis/');
+  if (i < 0) throw new Error('Link points outside this manual');
+  const rdUrl = clean.slice(0, i + 'Repair%20and%20Diagnosis/'.length);
+  const want = clean
+    .slice(rdUrl.length)
+    .split('/')
+    .filter(Boolean)
+    .map((p) => decodeURIComponent(p).toLowerCase());
+  const tree = await manualTree(rdUrl, refresh);
+  // 1) follow the exact path from the top; 2) otherwise the shallowest node with that title
+  let level: TreeNode[] | undefined = tree;
+  let hit: TreeNode | undefined;
+  for (const part of want) {
+    hit = level?.find((n) => n.title.toLowerCase() === part);
+    level = hit?.children;
+    if (!hit) break;
+  }
+  if (!hit && want.length) {
+    const last = want[want.length - 1];
+    const queue: TreeNode[] = [...tree];
+    while (queue.length && !hit) {
+      const n = queue.shift()!;
+      if (n.title.toLowerCase() === last) hit = n;
+      else if (n.children) queue.push(...n.children);
+    }
+  }
+  if (!hit) throw new Error('This section is not in the manual');
+  if (hit.url && !hit.children) return getDiagramPage(hit.url, refresh);
+  return { url, title: hit.title, blocks: [], tree: hit.children ?? [], related: [] };
+}
+
 /** One page of a LEMON manual: diagram images + any sub-links. */
 export async function getDiagramPage(url: string, refresh = false): Promise<DiagramPage> {
+  if (isHyperlink(url)) return resolveHyperlink(url, refresh);
   return cachedJson(
     `lemon:page:${url}`,
     async () => {
@@ -243,7 +432,17 @@ export async function getDiagramPage(url: string, refresh = false): Promise<Diag
         n.children.forEach(walk);
       };
       main.children.forEach(walk);
-      return { url, title, blocks, tree, related: related.filter((r) => r.title && !/view "full tree"/i.test(r.title)) };
+      const sameSite = (u: string) => u.split('/')[2] === url.split('/')[2];
+      return {
+        url,
+        title,
+        blocks,
+        tree,
+        // only links into the manual itself: no "About" page, no other websites
+        related: related.filter(
+          (r) => r.title && r.url && sameSite(r.url) && !/view "full tree"/i.test(r.title) && !/\/about\.html$/.test(r.url),
+        ),
+      };
     },
     refresh,
   );

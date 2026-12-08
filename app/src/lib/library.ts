@@ -162,24 +162,6 @@ export async function getOrDownloadPdf(
   return doc;
 }
 
-/** Save the HTML snapshot of the page the user is viewing (images inlined). */
-export async function savePageSnapshot(
-  db: SQLiteDatabase,
-  vehicleId: number,
-  html: string,
-  title: string,
-  category: DocCategory,
-  sourceUrl: string,
-) {
-  const dest = new File(vehicleDir(vehicleId), safeName(`${title}.html`));
-  dest.create();
-  dest.write(html);
-  await insertDoc(db, {
-    vehicle_id: vehicleId, title, category, kind: 'html',
-    path: dest.uri, size: dest.size ?? null, source_url: sourceUrl,
-  });
-}
-
 export async function deleteDoc(db: SQLiteDatabase, doc: Doc) {
   try {
     if (doc.kind === 'folder') {
