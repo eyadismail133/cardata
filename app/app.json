@@ -1,0 +1,54 @@
+{
+  "expo": {
+    "name": "AutoTech Data",
+    "slug": "autotech-data",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#11151C",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false,
+      "package": "com.autotech.data",
+      "permissions": [
+        "INTERNET",
+        "CAMERA"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-status-bar",
+      "expo-sqlite",
+      "expo-sharing",
+      "expo-image",
+      "react-native-zip-archive"
+    ],
+    "scheme": "autotechdata",
+    "platforms": [
+      "android",
+      "web"
+    ],
+    "experiments": {
+      "typedRoutes": false
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "84598273-a501-4933-9aef-9835f9018d99"
+      }
+    },
+    "owner": "eyadismail"
+  }
+}
