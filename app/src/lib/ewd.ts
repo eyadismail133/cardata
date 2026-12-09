@@ -18,6 +18,7 @@ export type EwdManual = {
   site: string | null; // site/index.html when the manual is a readable site, else null (plain PDF folder)
   engineSystems: number; // systems written for this car's engine
   allSystems: number;
+  engines: string[]; // engine codes the manual has diagrams for, e.g. ["1VD-FTV", "1GR-FE"]
 };
 
 // ---------- engine codes ----------
@@ -31,6 +32,14 @@ export function engineKey(engine?: string | null): string | null {
 /** Engine keys named in a title, e.g. "Cruise Control (1VD-FTV w/ DPF)" → ["1VD"]. */
 function titleEngines(title: string): string[] {
   return [...title.toUpperCase().matchAll(/\b(\d[A-Z]{2})\d?-[A-Z]{1,4}\b/g)].map((m) => m[1]);
+}
+
+/** Full engine codes named in titles, most common first. */
+function enginesIn(titles: string[]): string[] {
+  const count = new Map<string, number>();
+  for (const t of titles)
+    for (const m of t.toUpperCase().matchAll(/\b(\d[A-Z]{2}\d?-[A-Z]{1,4})\b/g)) count.set(m[1], (count.get(m[1]) ?? 0) + 1);
+  return [...count.entries()].filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 
 /** Keep items for this engine (and items that don't name an engine). */
@@ -148,7 +157,7 @@ export async function findEwdManuals(
   refresh = false,
 ): Promise<EwdManual[]> {
   return cachedJson(
-    `ewd:find:${car.make}:${car.model}:${car.year}:${car.engine ?? ''}`,
+    `ewd:find2:${car.make}:${car.model}:${car.year}:${car.engine ?? ''}`,
     async () => {
       const { url, exact } = await jdmModelUrl(car.make, car.model);
       if (!exact) return [];
@@ -177,13 +186,15 @@ export async function findEwdManuals(
           const site = await siteOf(c.url!);
           let engineSystems = 0;
           let allSystems = 0;
+          let engines: string[] = [];
           if (site) {
             const idx = await ewdPage(site, refresh);
             const systems = idx.groups.flatMap((g) => g.items).filter((i) => /\/sys\//.test(i.url));
             allSystems = systems.length;
+            engines = enginesIn(systems.map((x) => x.title));
             engineSystems = key ? systems.filter((s) => titleEngines(s.title).includes(key)).length : 0;
           }
-          out.push({ title: c.title, folder: c.url!, site, engineSystems, allSystems });
+          out.push({ title: c.title, folder: c.url!, site, engineSystems, allSystems, engines });
         } catch {
           // one broken manual must not hide the others
         }

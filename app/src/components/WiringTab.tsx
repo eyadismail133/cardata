@@ -9,6 +9,7 @@ import { kolhosnikiUrl } from '../lib/sources';
 import { colors, space } from '../lib/theme';
 import {
   bestVariant,
+  engineFacts,
   engineMatches,
   jdmHasMake,
   jdmModelUrl,
@@ -22,7 +23,7 @@ import {
   type WiringHome,
 } from '../lib/wiring';
 import { Tree } from './Tree';
-import { Button, Empty, Loading, Row, SectionTitle, s } from './ui';
+import { Button, Chip, Empty, Input, Loading, Row, SectionTitle, s } from './ui';
 
 type Variants = { variants: Variant[]; modelFound: boolean; alias: string | null; ambiguous: boolean; engineUnconfirmed: boolean };
 
@@ -38,6 +39,14 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
   const [saved, setSaved] = useState<SavedDiagram[]>([]);
   const [pdfs, setPdfs] = useState<Doc[]>([]);
   const [factoryFirst, setFactoryFirst] = useState(false);
+  const [engines, setEngines] = useState<string[]>([]);
+
+  /** Changing the engine re-filters everything and lets the US manual be picked again for it. */
+  const setEngine = async (engine: string) => {
+    const e = engine.trim() || null;
+    await db.runAsync('UPDATE vehicles SET engine = ?, wiring_variant = NULL, wiring_variant_name = NULL WHERE id = ?', e, vehicle.id);
+    onVehicleChange({ ...vehicle, engine: e, wiring_variant: null, wiring_variant_name: null });
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -50,7 +59,7 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
     router.push({ pathname: '/wiring', params: { url: n.url!, title: n.title, vehicleId: String(vehicle.id) } });
 
   // keyed siblings: swapping the order doesn't reload either section
-  const factory = jdmHasMake(vehicle.make) ? <FactorySection key="factory" vehicle={vehicle} onEngineFound={setFactoryFirst} /> : null;
+  const factory = jdmHasMake(vehicle.make) ? <FactorySection key="factory" vehicle={vehicle} onEngineFound={setFactoryFirst} onEngines={setEngines} /> : null;
   const lemon = (
     <View key="lemon">
       {factoryFirst && <SectionTitle>US-market manual (LEMON)</SectionTitle>}
@@ -60,6 +69,7 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
 
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
+      <EngineBar engine={vehicle.engine} options={engines} onChange={setEngine} />
       {factoryFirst ? [factory, lemon] : [lemon, factory]}
 
       {saved.length + pdfs.length > 0 && (
@@ -94,7 +104,81 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
 }
 
 /** Factory wiring manuals (EWD) from JDM FSM, filtered to this car's engine. */
-function FactorySection({ vehicle, onEngineFound }: { vehicle: Vehicle; onEngineFound: (yes: boolean) => void }) {
+/** The car's engine decides which diagrams are right: offer the engines the factory manual covers. */
+function EngineBar({ engine, options, onChange }: { engine: string | null; options: string[]; onChange: (e: string) => void }) {
+  const [open, setOpen] = useState(!engine);
+  const [text, setText] = useState('');
+  const label = (code: string) => {
+    const d = engineFacts(code).disp;
+    return d && !code.includes(d) ? `${code} · ${d}L` : code;
+  };
+  // "4.5L" typed: when exactly one engine of the manual has that size, use its code (1VD-FTV)
+  const fromText = (t: string) => {
+    const f = engineFacts(t);
+    if (engineKey(t) || !f.disp) return t;
+    const same = options.filter((o) => engineFacts(o).disp === f.disp);
+    return same.length === 1 ? `${f.disp}L ${same[0]}` : t;
+  };
+  const key = engineKey(engine);
+  if (!open)
+    return (
+      <Pressable onPress={() => setOpen(true)} style={{ paddingHorizontal: space.lg, paddingVertical: space.md, backgroundColor: colors.card }}>
+        <Text style={s.muted}>
+          Engine: <Text style={{ color: colors.text, fontWeight: '700' }}>{engine ? label(engine) : 'not set'}</Text>
+          {'  '}
+          <Text style={{ color: colors.accent, fontWeight: '700' }}>Change</Text>
+        </Text>
+      </Pressable>
+    );
+  return (
+    <View style={{ padding: space.lg, gap: space.sm, backgroundColor: colors.card }}>
+      <Text style={{ color: colors.text, fontWeight: '700' }}>{engine ? 'Change the engine' : 'Which engine does this car have?'}</Text>
+      <Text style={s.muted}>The wiring differs by engine, so only the diagrams for this engine are shown.</Text>
+      {options.length > 0 && (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
+          {options.map((o) => (
+            <Chip
+              key={o}
+              label={label(o)}
+              active={!!key && engineKey(o) === key}
+              onPress={() => {
+                setOpen(false);
+                onChange(o);
+              }}
+            />
+          ))}
+        </View>
+      )}
+      <View style={{ flexDirection: 'row', gap: space.sm, alignItems: 'center' }}>
+        <Input
+          style={{ flex: 1 }}
+          placeholder="Or type it, e.g. 1VD-FTV or 4.5L"
+          value={text}
+          onChangeText={setText}
+          autoCapitalize="characters"
+        />
+        <Button
+          title="Set"
+          variant="secondary"
+          onPress={() => {
+            setOpen(false);
+            onChange(fromText(text));
+          }}
+          disabled={!text.trim()}
+        />
+      </View>
+      {engine ? <Button title="Cancel" variant="secondary" onPress={() => setOpen(false)} /> : null}
+    </View>
+  );
+}
+
+function FactorySection({
+  vehicle, onEngineFound, onEngines,
+}: {
+  vehicle: Vehicle;
+  onEngineFound: (yes: boolean) => void;
+  onEngines: (codes: string[]) => void;
+}) {
   const router = useRouter();
   const [manuals, setManuals] = useState<EwdManual[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -107,12 +191,13 @@ function FactorySection({ vehicle, onEngineFound }: { vehicle: Vehicle; onEngine
         if (!alive) return;
         setManuals(m);
         onEngineFound(m.some((x) => x.engineSystems > 0));
+        onEngines([...new Set(m.flatMap((x) => x.engines))]);
       })
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [vehicle, onEngineFound]);
+  }, [vehicle, onEngineFound, onEngines]);
 
   const openFolder = () =>
     router.push({

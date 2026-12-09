@@ -135,8 +135,24 @@ export async function downloadToLibrary(
 ): Promise<number> {
   const urlName = decodeURIComponent(url.split('?')[0].split('/').pop() || 'download');
   const dest = new File(vehicleDir(vehicleId), safeName(urlName));
-  const file = await File.downloadFileAsync(url, dest);
-  return register(db, vehicleId, file, title, category, url);
+  // Same network client that reads the manual pages (the native downloader failed on some phones),
+  // with one retry and a readable error.
+  let bytes: ArrayBuffer | null = null;
+  let lastError = '';
+  for (let i = 0; i < 2 && !bytes; i++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(res.status === 404 ? 'File not found on the source' : `Server answered ${res.status}`);
+      bytes = await res.arrayBuffer();
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
+    }
+  }
+  if (!bytes) throw new Error(`${lastError || 'No connection'}. Check the internet and try again.`);
+  if (!bytes.byteLength) throw new Error('The source sent an empty file.');
+  dest.create({ overwrite: true });
+  await dest.write(new Uint8Array(bytes));
+  return register(db, vehicleId, dest, title, category, url);
 }
 
 /**
