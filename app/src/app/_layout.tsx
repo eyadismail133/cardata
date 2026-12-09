@@ -32,6 +32,7 @@ export default function RootLayout() {
         <Stack.Screen name="wiring" options={{ title: 'Wiring' }} />
         <Stack.Screen name="jdm" options={{ title: 'JDM FSM' }} />
         <Stack.Screen name="pdf" options={{ title: 'PDF' }} />
+        <Stack.Screen name="iveco-manual" options={{ title: 'Iveco manuals' }} />
       </Stack>
     </SQLiteProvider>
   );

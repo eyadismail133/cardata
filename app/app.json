@@ -29,7 +29,8 @@
       "expo-sqlite",
       "expo-sharing",
       "expo-image",
-      "react-native-zip-archive"
+      "react-native-zip-archive",
+      "expo-asset"
     ],
     "scheme": "autotechdata",
     "platforms": [

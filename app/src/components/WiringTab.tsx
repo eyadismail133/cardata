@@ -5,6 +5,7 @@ import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { Doc, Vehicle } from '../lib/db';
 import { engineKey, findEwdManuals, type EwdManual } from '../lib/ewd';
+import { IVECO_MANUALS } from '../lib/iveco';
 import { importFromDevice } from '../lib/library';
 import { kolhosnikiUrl, OFFICIAL_SOURCES } from '../lib/sources';
 import { colors, space } from '../lib/theme';
@@ -88,6 +89,18 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
             Full {vehicle.make} wiring is only on the official site (paid by the hour). Fuse / relay boxes and connector pin
             signals are free on ManualsLib. Any PDF you open here, or import, is saved to this vehicle and works offline.
           </Text>
+          {vehicle.make.toUpperCase() === 'IVECO' &&
+            // built-in manuals, the one for this model and year first
+            [...IVECO_MANUALS]
+              .sort((a, b) => Number(b.fits(vehicle.model, vehicle.year)) - Number(a.fits(vehicle.model, vehicle.year)))
+              .map((m) => (
+                <Row
+                  key={m.id}
+                  title={`${m.title} electrical manual (built in)`}
+                  subtitle={`${m.fits(vehicle.model, vehicle.year) ? '✓ Your model · ' : ''}${m.covers} · offline`}
+                  onPress={() => router.push({ pathname: '/iveco-manual', params: { id: m.id, engine: vehicle.engine ?? '' } })}
+                />
+              ))}
           <Row title="Import wiring PDFs from this phone" subtitle="Manuals you already have: dealer, purchase, e-mail…" onPress={importWiring} />
           {official.map((l) => (
             <Row

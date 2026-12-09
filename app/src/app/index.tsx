@@ -42,6 +42,12 @@ export default function Home() {
         <Button title="Decode VIN" variant="secondary" onPress={() => router.push('/vin')} style={{ flex: 1 }} />
         <Button title="Trouble codes" variant="secondary" onPress={() => router.push('/dtc')} style={{ flex: 1 }} />
         <Button title="⚙" variant="secondary" onPress={() => router.push('/settings')} />
+        <Button
+          title="Iveco manuals · Daily Euro 4, Eurocargo Tector"
+          variant="secondary"
+          onPress={() => router.push('/iveco-manual')}
+          style={{ width: '100%' }}
+        />
       </View>
       <SectionTitle>My garage (works offline)</SectionTitle>
       <FlatList

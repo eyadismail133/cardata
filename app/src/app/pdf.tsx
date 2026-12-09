@@ -13,13 +13,14 @@ const WebView = RNWebView as unknown as ComponentType<WebViewProps & { ref?: Ref
 
 /** In-app PDF viewer (bundled pdf.js) with pinch-zoom; works offline. */
 export default function PdfScreen() {
-  const { uri, title } = useLocalSearchParams<{ uri: string; title: string }>();
+  // pages: show only these pages (comma list); page: open at this page
+  const { uri, title, pages: only, page } = useLocalSearchParams<{ uri: string; title: string; pages?: string; page?: string }>();
   const web = useRef<Handle>(null);
   const [pages, setPages] = useState<number | null>(null);
   const [triedBase64, setTriedBase64] = useState(false);
 
   const viewer = useMemo(() => (Platform.OS === 'web' ? '' : ensurePdfViewer()), []);
-  const src = `${viewer}?file=${encodeURIComponent(uri)}`;
+  const src = `${viewer}?file=${encodeURIComponent(uri)}${only ? `&pages=${only}` : ''}${page ? `&page=${page}` : ''}`;
 
   const onMessage = async (e: WebViewMessageEvent) => {
     const m = JSON.parse(e.nativeEvent.data) as { type: string; count?: number };
