@@ -19,8 +19,8 @@ export default function DtcScreen() {
           autoCapitalize="characters"
         />
         <Text style={s.muted}>
-          Built-in list: {CODE_COUNT} standard OBD-II codes (SAE J2012), checked one by one, works offline. A code not in the
-          list is never guessed: you get only what its letters and digits tell for sure.
+          Built-in list: {CODE_COUNT} standard OBD-II codes (P0, P2, P3 and U0: the same on every vehicle), works offline.
+          Brand codes (P1, B1, C1, U1…) differ per make and are never guessed.
         </Text>
       </View>
       <FlatList

@@ -27,7 +27,7 @@ export const POPULAR_MAKES = [
   'MERCEDES-BENZ', 'BMW', 'VOLKSWAGEN', 'AUDI', 'LEXUS', 'MAZDA', 'SUZUKI', 'ISUZU',
   'JEEP', 'DODGE', 'RAM', 'GMC', 'CHRYSLER', 'LAND ROVER', 'PEUGEOT', 'RENAULT',
   'OPEL', 'SKODA', 'SEAT', 'FIAT', 'VOLVO', 'SUBARU', 'PORSCHE', 'INFINITI',
-  'CADILLAC', 'JAGUAR', 'MINI', 'CHERY', 'MG', 'GEELY', 'BYD',
+  'CADILLAC', 'JAGUAR', 'MINI', 'CHERY', 'MG', 'GEELY', 'BYD', 'IVECO',
 ];
 
 export async function getMakes(): Promise<string[]> {
@@ -44,7 +44,24 @@ export async function getMakes(): Promise<string[]> {
   }).catch(() => [...POPULAR_MAKES].sort());
 }
 
+/**
+ * Models sold outside the US are missing from the US government list (vPIC only has US-registered
+ * vehicles, e.g. Iveco Z-series but no Daily). Their main models are added here.
+ */
+const NON_US_MODELS: Record<string, string[]> = {
+  IVECO: ['Daily', 'Eurocargo', 'Stralis', 'S-Way', 'X-Way', 'Trakker', 'T-Way', 'EuroTrakker', 'EuroStar', 'EuroTech', 'Massif'],
+};
+
 export async function getModels(make: string): Promise<string[]> {
+  const extra = NON_US_MODELS[make.trim().toUpperCase()] ?? [];
+  const us = await usModels(make).catch((e) => {
+    if (extra.length) return [] as string[];
+    throw e;
+  });
+  return [...new Set([...extra, ...us])];
+}
+
+async function usModels(make: string): Promise<string[]> {
   return cached(`vpic:models2:${make}`, async () => {
     const r = await getJson<{ Results: { Make_Name: string; Model_Name: string }[] }>(
       `${VPIC}/GetModelsForMake/${encodeURIComponent(make)}?format=json`,

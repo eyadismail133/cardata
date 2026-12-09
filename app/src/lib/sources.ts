@@ -44,3 +44,28 @@ export async function kolhosnikiUrl(make: string): Promise<string | null> {
   if (!path) return null;
   return path.startsWith('http') ? path : `${(await getBases()).kolhosniki}${path}`;
 }
+
+/**
+ * Manufacturers' own repair-information sites (EU law makes them sell access to independent
+ * workshops). Used for makes the free sources don't cover. Opened inside the app, so wiring
+ * PDFs opened there are saved to the car and work offline.
+ */
+export const OFFICIAL_SOURCES: Record<string, { title: string; subtitle: string; url: string }[]> = {
+  IVECO: [
+    {
+      title: 'IVECO Tech Information (official)',
+      subtitle: 'Repair manuals + wiring diagrams · Daily from €8.26/hour, Daily + Eurocargo from €19.19/hour · register as a workshop',
+      url: 'https://techinformation.iveco.com/',
+    },
+    {
+      title: 'IVECO Body Builder site (official, free)',
+      subtitle: 'Bodybuilder instructions: electrical system, connectors and pin signals · free registration',
+      url: 'https://newibb.iveco.com/',
+    },
+    {
+      title: 'Free Iveco manuals (ManualsLib, no login)',
+      subtitle: 'Owner manuals (fuse & relay boxes) and bodybuilder manuals (connectors, pin signals) for Daily and Eurocargo',
+      url: 'https://www.manualslib.com/brand/iveco/',
+    },
+  ],
+};

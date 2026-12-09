@@ -1,11 +1,12 @@
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 
 import type { Doc, Vehicle } from '../lib/db';
 import { engineKey, findEwdManuals, type EwdManual } from '../lib/ewd';
-import { kolhosnikiUrl } from '../lib/sources';
+import { importFromDevice } from '../lib/library';
+import { kolhosnikiUrl, OFFICIAL_SOURCES } from '../lib/sources';
 import { colors, space } from '../lib/theme';
 import {
   bestVariant,
@@ -40,6 +41,17 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
   const [pdfs, setPdfs] = useState<Doc[]>([]);
   const [factoryFirst, setFactoryFirst] = useState(false);
   const [engines, setEngines] = useState<string[]>([]);
+  const official = OFFICIAL_SOURCES[vehicle.make.toUpperCase()] ?? [];
+
+  /** Wiring PDFs the user already has (dealer, purchase, e-mail) go into this car's Wiring list. */
+  const importWiring = async () => {
+    try {
+      const n = await importFromDevice(db, vehicle.id, 'wiring');
+      if (n) loadSaved();
+    } catch (e) {
+      Alert.alert('Import failed', e instanceof Error ? e.message : String(e));
+    }
+  };
 
   /** Changing the engine re-filters everything and lets the US manual be picked again for it. */
   const setEngine = async (engine: string) => {
@@ -48,12 +60,11 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
     onVehicleChange({ ...vehicle, engine: e, wiring_variant: null, wiring_variant_name: null });
   };
 
-  useFocusEffect(
-    useCallback(() => {
-      listSaved(vehicle.id).then(setSaved);
-      db.getAllAsync<Doc>("SELECT * FROM docs WHERE vehicle_id = ? AND category IN ('wiring', 'connector') ORDER BY id DESC", vehicle.id).then(setPdfs);
-    }, [vehicle.id, db]),
-  );
+  const loadSaved = useCallback(() => {
+    listSaved(vehicle.id).then(setSaved);
+    db.getAllAsync<Doc>("SELECT * FROM docs WHERE vehicle_id = ? AND category IN ('wiring', 'connector') ORDER BY id DESC", vehicle.id).then(setPdfs);
+  }, [vehicle.id, db]);
+  useFocusEffect(loadSaved);
 
   const openLemon = (n: TreeNode) =>
     router.push({ pathname: '/wiring', params: { url: n.url!, title: n.title, vehicleId: String(vehicle.id) } });
@@ -70,6 +81,25 @@ export function WiringTab({ vehicle, onVehicleChange }: { vehicle: Vehicle; onVe
   return (
     <ScrollView contentContainerStyle={{ paddingBottom: 40 }}>
       <EngineBar engine={vehicle.engine} options={engines} onChange={setEngine} />
+      {official.length > 0 && (
+        <>
+          <SectionTitle>{`${vehicle.make} wiring & repair data`}</SectionTitle>
+          <Text style={[s.muted, { paddingHorizontal: space.lg, paddingBottom: space.sm }]}>
+            Full {vehicle.make} wiring is only on the official site (paid by the hour). Fuse / relay boxes and connector pin
+            signals are free on ManualsLib. Any PDF you open here, or import, is saved to this vehicle and works offline.
+          </Text>
+          <Row title="Import wiring PDFs from this phone" subtitle="Manuals you already have: dealer, purchase, e-mail…" onPress={importWiring} />
+          {official.map((l) => (
+            <Row
+              key={l.url}
+              title={l.title}
+              subtitle={l.subtitle}
+              onPress={() => router.push({ pathname: '/web', params: { url: l.url, vehicleId: String(vehicle.id) } })}
+            />
+          ))}
+          <SectionTitle>Free sources</SectionTitle>
+        </>
+      )}
       {factoryFirst ? [factory, lemon] : [lemon, factory]}
 
       {saved.length + pdfs.length > 0 && (

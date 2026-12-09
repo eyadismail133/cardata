@@ -4,6 +4,8 @@
  * (P1xxx, B1xxx, U1xxx…) differ per brand: save the brand's DTC list to the
  * car's library under "Diagnostics / DTC".
  */
+import { SAE_CODES } from './dtcCodes';
+
 type Row = [code: string, title: string];
 
 const ROWS: Row[] = [
@@ -159,8 +161,7 @@ const ROWS: Row[] = [
   ['P0770', 'Shift solenoid E malfunction'],
   ['P0841', 'Transmission fluid pressure sensor/switch A circuit range/performance'],
   ['P0868', 'Transmission fluid pressure low'],
-  // Hybrid / diesel aftertreatment (common)
-  ['P0A80', 'Replace hybrid battery pack'],
+  // Diesel aftertreatment (common)
   ['P2002', 'Diesel particulate filter efficiency below threshold (bank 1)'],
   ['P2096', 'Post catalyst fuel trim system too lean (bank 1)'],
   ['P2097', 'Post catalyst fuel trim system too rich (bank 1)'],
@@ -185,7 +186,13 @@ const ROWS: Row[] = [
   ['U0155', 'Lost communication with instrument panel cluster (IPC) control module'],
 ];
 
-const HINTS: { match: RegExp; system: string; checks: string[] }[] = [
+const HINTS: { match: RegExp; system: string; checks: string[]; only?: boolean }[] = [
+  { match: /^P064[1-3]|^P065[1-3]|^P069[7-9]|^P06A[3-5]|^P06D[2-4]/, system: 'Sensor 5 V reference', only: true, checks: ['Measure the 5 V reference at the ECM pin and at each sensor on that circuit', 'Unplug the sensors on that circuit one by one: the voltage recovers at the shorted one', 'Harness chafing on that reference wire', 'ECM powers and grounds before blaming the ECM'] },
+  { match: /^P067|^P068[0-4]|^P038[0-4]|^P054[0-3]/, system: 'Glow plugs / intake heater', checks: ['Glow plug resistance (each plug, usually under 2 Ω)', 'Glow plug relay / control module supply and fuse', 'Busbar and plug terminal nuts', 'Module feedback wire to ECM'] },
+  { match: /^P056[0-3]|^P062[0-5]|^P065[4-9]/, system: 'Charging / supply voltage', checks: ['Battery voltage key-off (≈12.6 V) and running (13.5–14.7 V)', 'Battery terminals and engine-to-body grounds', 'Alternator field (L/FR) wire', 'ECM main relay and power feeds'] },
+  { match: /^P200[2-3]|^P24[5-7]|^P242|^P246|^P2BA/, system: 'Diesel particulate filter (DPF)', checks: ['DPF differential pressure sensor hoses (cracked, swapped, blocked)', 'Pressure sensor 5 V reference & signal', 'Exhaust temperature sensors before/after DPF', 'Soot/ash load and regeneration history', 'Causes of high soot: injectors, EGR, boost leaks'] },
+  { match: /^P20[4-9A-F]|^P20B|^P20E|^P22[0-1]|^P2BA/, system: 'SCR / AdBlue (DEF) & NOx sensors', checks: ['AdBlue level and quality (concentration ≈32.5 %)', 'AdBlue pump, lines and injector (crystals, blockage)', 'Tank / line heaters and their fuse', 'NOx sensor supply, CAN wiring and exhaust leaks'] },
+  { match: /^P021[7]|^P0597|^P059[8-9]|^P048[0-3]|^P052[6-8]|^P2181/, system: 'Engine cooling', checks: ['Coolant level and air in the system', 'Thermostat opening', 'Fan relay, fuse and motor', 'Coolant temperature sensor vs real temperature (IR thermometer)'] },
   { match: /^P00[1-2]/, system: 'Variable valve timing', checks: ['Oil level & grade', 'OCV/VVT solenoid resistance and wiring', 'Timing chain stretch / marks', 'Cam & crank sensor signals'] },
   { match: /^P00[3-6]|^P01[3-6]/, system: 'Oxygen sensors', checks: ['Heater fuse and supply voltage', 'Heater resistance', 'Signal wire for shorts/chafing', 'Exhaust leaks before the sensor'] },
   { match: /^P008|^P009|^P019|^P0230|^P0627/, system: 'Fuel delivery', checks: ['Fuel pressure (key-on / running)', 'Fuel pump relay, fuse and ground', 'Filter / regulator', 'Rail pressure sensor 5 V reference & signal'] },
@@ -205,7 +212,6 @@ const HINTS: { match: RegExp; system: string; checks: string[] }[] = [
   { match: /^P05/, system: 'Speed / idle / auxiliary', checks: ['Sensor wiring & connector', 'Idle air path / throttle cleanliness', 'Battery & charging voltage'] },
   { match: /^P06/, system: 'Control module / reference voltage', checks: ['ECM powers and grounds', 'Shorted sensor pulling down 5 V reference (unplug one by one)', 'Charging system', 'Software updates'] },
   { match: /^P07|^P08/, system: 'Automatic transmission', checks: ['Fluid level and condition', 'Solenoid resistance at TCM connector', 'Speed sensor signals', 'TCM powers and grounds'] },
-  { match: /^P0A/, system: 'Hybrid system', checks: ['Hybrid battery block voltages', 'Battery cooling fan & ducts', 'Inverter coolant'] },
   { match: /^P2[0-4]/, system: 'Emissions / aftertreatment', checks: ['DPF differential pressure sensor and hoses', 'Regeneration history', 'O2 / NOx sensor signals'] },
   { match: /^U/, system: 'Network (CAN)', checks: ['CAN-H ≈ 2.5–3.5 V, CAN-L ≈ 1.5–2.5 V', 'Resistance CAN-H to CAN-L ≈ 60 Ω (key off, battery disconnected)', 'Module powers & grounds', 'Water ingress in connectors'] },
 ];
@@ -221,8 +227,29 @@ export type DtcInfo = {
   owner: 'SAE (same on every car)' | 'Manufacturer (differs per brand)' | 'Reserved';
 };
 
-const MAP = new Map(ROWS.map(([c, t]) => [c, t]));
-export const CODE_COUNT = ROWS.length;
+// hand-checked titles first, then the full standard list
+const MAP = new Map<string, string>([...Object.entries(SAE_CODES), ...ROWS]);
+const ALL: Row[] = [...MAP.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+export const CODE_COUNT = ALL.length;
+
+/** What the fault type in the title means electrically: checked before the system-specific steps. */
+const FAULT_TYPES: { match: RegExp; checks: string[] }[] = [
+  { match: /lost communication|bus off|communication bus/i, checks: ['Only one module missing → its fuse, power and ground; many missing → the bus wiring'] },
+  { match: /invalid data/i, checks: ['Codes stored in the module that sends the data', 'Module software level / recent replacement or coding', 'Supply voltage during cranking'] },
+  { match: /circuit low|low input|low voltage|circuit .*\blow\b/i, checks: ['Signal wire shorted to ground (chafing, pinched harness)', 'Sensor 5 V reference present at the connector', 'Unplug the sensor: does the reading change?'] },
+  { match: /circuit high|high input|high voltage|circuit .*\bhigh\b/i, checks: ['Open circuit or bad ground on the sensor (high reading often = open)', 'Signal wire shorted to 5 V or 12 V', 'Connector pins pushed back or corroded'] },
+  { match: /open|circuit malfunction|circuit\/open|control circuit$/i, checks: ['Connector seated and pins not corroded', 'Wire continuity from component to ECM pin (wiring diagram)', 'Component resistance against spec', 'Supply voltage / fuse for the component'] },
+  { match: /range\/performance|performance|plausib|stuck|learn/i, checks: ['Compare live data with a related sensor or the real value', 'Mechanical cause first: leaks, blockage, binding, wrong part', 'Sensor contamination or wrong mounting'] },
+  { match: /intermittent|erratic/i, checks: ['Wiggle-test harness and connector while watching live data', 'Loose pin fit / green corrosion', 'Harness rubbing near moving parts or heat'] },
+  { match: /correlation/i, checks: ['Both sensors live: which one is wrong?', 'Shared 5 V reference or ground between the two sensors', 'Mechanical alignment (cam timing, pedal / throttle linkage)'] },
+];
+
+function checksFor(code: string, title: string): { system?: string; checks: string[] } {
+  const hint = HINTS.find((h) => h.match.test(code));
+  const fault = hint?.only ? undefined : FAULT_TYPES.find((f) => f.match.test(title));
+  const checks = [...new Set(['Read freeze-frame data and note when it sets', ...(fault?.checks ?? []), ...(hint?.checks ?? [])])];
+  return { system: hint?.system, checks: checks.length > 1 ? checks.slice(0, 8) : GENERIC_CHECKS };
+}
 
 const AREA: Record<string, string> = {
   P: 'Powertrain (engine / transmission)',
@@ -254,7 +281,6 @@ function subsystemOf(code: string): string | null {
         '0': 'Fuel & air metering / auxiliary emission controls', '1': 'Fuel & air metering', '2': 'Fuel & air metering (injector circuit)',
         '3': 'Ignition system or misfire', '4': 'Auxiliary emission controls', '5': 'Vehicle speed, idle control & auxiliary inputs',
         '6': 'Computer & output circuits', '7': 'Transmission', '8': 'Transmission', '9': 'Transmission',
-        A: 'Hybrid propulsion', B: 'Hybrid propulsion', C: 'Hybrid propulsion',
       } as Record<string, string>)[c] ?? null
     );
   }
@@ -276,11 +302,18 @@ const GENERIC_CHECKS = ['Read freeze-frame data', 'Check related fuses, grounds 
 export function describeCode(raw: string): DtcInfo | null {
   const code = raw.trim().toUpperCase();
   if (!/^[PBCU][0-3][0-9A-F]{3}$/.test(code)) return null;
-  const title = MAP.get(code);
   const owner = ownerOf(code);
+  if (/^P0[A-D]/.test(code))
+    return {
+      code, owner, generic: false, system: 'Hybrid / electric drive',
+      title: 'Hybrid or electric-vehicle code. This app covers diesel and gasoline engines only.',
+      checks: ['Use the manufacturer’s hybrid / EV service information (high-voltage safety training required)'],
+    };
+  const title = MAP.get(code);
   if (title) {
-    const hint = HINTS.find((h) => h.match.test(code));
-    return { code, title, owner, generic: true, system: hint?.system ?? AREA[code[0]], checks: hint?.checks ?? GENERIC_CHECKS };
+    const { system, checks } = checksFor(code, title);
+    const sub = subsystemOf(code);
+    return { code, title, owner, generic: true, system: system ?? (sub ? `${AREA[code[0]]} · ${sub}` : AREA[code[0]]), checks };
   }
   // Not in the verified list: say only what the code structure tells for sure.
   const sub = subsystemOf(code);
@@ -299,9 +332,9 @@ export function describeCode(raw: string): DtcInfo | null {
 
 export function searchCodes(q: string, limit = 60): DtcInfo[] {
   const s = q.trim().toUpperCase();
-  if (!s) return ROWS.slice(0, limit).map(([c]) => describeCode(c)!);
+  if (!s) return ALL.slice(0, limit).map(([c]) => describeCode(c)!);
   const exact = describeCode(s);
-  const hits = ROWS.filter(([c, t]) => c.startsWith(s) || t.toUpperCase().includes(s))
+  const hits = ALL.filter(([c, t]) => c.startsWith(s) || t.toUpperCase().includes(s))
     .slice(0, limit)
     .map(([c]) => describeCode(c)!);
   if (exact && !hits.some((h) => h.code === exact.code)) hits.unshift(exact);
